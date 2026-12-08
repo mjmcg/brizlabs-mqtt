@@ -211,6 +211,15 @@ async def test_set_properties(hass: HomeAssistant, setup) -> None:
     assert hass.states.get(REVERSE).state == STATE_ON
 
 
+async def test_set_properties_is_sent_as_given(hass: HomeAssistant, setup) -> None:
+    async_fire_mqtt_message(
+        hass, REPORT, _report(work_mode="scene", fixed_scene_1=9, bright_value=40)
+    )
+    await hass.async_block_till_done()
+    await _call(hass, "set_properties", properties={"switch_led": True})
+    assert _sent(setup) == {"switch_led": True}
+
+
 async def test_set_properties_empty(hass: HomeAssistant, setup) -> None:
     with pytest.raises(Exception):  # noqa: B017 - schema rejects an empty dict
         await _call(hass, "set_properties", properties={})

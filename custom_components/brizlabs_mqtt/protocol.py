@@ -8,9 +8,13 @@ The lights run the Rino "rlink" firmware. Each set publishes JSON reports to
     {"id": "<random>", "ts": <int>, "code": "property_set", "ack": 0,
      "data": {"properties": {"switch_led": true}}}
 
-A set answers every ``property_set`` with a ``property_report`` of exactly the
-properties it was sent. There is no command to read state: after a reboot a set
-sends an ``info`` message and ``switch_led`` only.
+A set answers a ``property_set`` that includes ``switch_led`` with a
+``property_report`` of ``switch_led``; other commands may get no answer. There
+is no command to read state: after a reboot a set sends an ``info`` message and
+``switch_led`` only.
+
+A set keeps no look of its own. Told to switch on, it restarts its stock
+pattern unless the same command says what to show; see ``complete_properties``.
 """
 
 from __future__ import annotations
@@ -405,6 +409,17 @@ SCHEMES: dict[str, str] = {
     for colours in _SCHEME_COLOURS
 }
 SCHEME_LIST: list[str] = list(SCHEMES)
+# A scene has colors of its own, in fixed_scene_3. These are each scheme's.
+_SCENE_COLORS_BY_SCHEME: dict[str, str] = {
+    _scheme_name(colours): ",".join(colours).lower() for colours in _SCHEME_COLOURS
+}
+
+
+def scheme_to_properties(scheme: str) -> dict[str, Any] | None:
+    """Properties that show a color scheme; None if the name is unknown."""
+    if (data := SCHEMES.get(scheme)) is None:
+        return None
+    return {WORK_MODE: MODE_COLOUR, PAINT_COLOUR_DATA: data}
 
 
 def scheme_from_properties(props: dict[str, Any]) -> str | None:
@@ -419,3 +434,93 @@ def scheme_from_properties(props: dict[str, Any]) -> str | None:
         if data == encoded:
             return name
     return None
+
+
+def scene_colors_from_properties(props: dict[str, Any]) -> str | None:
+    """The showing scheme's colors as fixed_scene_3; None if none is showing."""
+    scheme = scheme_from_properties(props)
+    return _SCENE_COLORS_BY_SCHEME[scheme] if scheme else None
+
+
+# Named single colors: the nine the schemes above are built from.
+COLORS: dict[str, str] = {
+    name: rgb_to_hsv_hex(parse_rgb(rgb)) for rgb, name in _COLOUR_NAMES.items()
+}
+COLOR_LIST: list[str] = list(COLORS)
+_COLOR_BY_HS = {decode_colour(data): name for name, data in COLORS.items()}
+
+
+def color_to_properties(color: str) -> dict[str, Any] | None:
+    """Properties that show a named color; None if the name is unknown."""
+    if (data := COLORS.get(color)) is None:
+        return None
+    return {WORK_MODE: MODE_COLOUR, COLOUR_DATA: data}
+
+
+def color_from_properties(props: dict[str, Any]) -> str | None:
+    """The showing color's name, or None if no named color is showing."""
+    if props.get(WORK_MODE) != MODE_COLOUR:
+        return None
+    hs = decode_colour(props.get(COLOUR_DATA))
+    return _COLOR_BY_HS.get(hs) if hs else None
+
+
+# The look: what a set shows, as its work mode, that mode's data points and
+# its brightness.
+_LOOK_KEYS: dict[str, tuple[str, ...]] = {
+    MODE_COLOUR: (COLOUR_DATA, PAINT_COLOUR_DATA),
+    MODE_SCENE: (FIXED_SCENE_1, FIXED_SCENE_3),
+    MODE_MUSIC: (DEVICE_MUSIC,),
+}
+
+
+def _look(props: dict[str, Any], mode: Any) -> dict[str, Any]:
+    """The look props holds for a work mode; empty if it holds none."""
+    keys = _LOOK_KEYS.get(mode, ()) if isinstance(mode, str) else ()
+    look = {key: props[key] for key in keys if key in props}
+    if not look:
+        return {}
+    if BRIGHT_VALUE in props:
+        look[BRIGHT_VALUE] = props[BRIGHT_VALUE]
+    return {WORK_MODE: mode, **look}
+
+
+def look_from_properties(props: dict[str, Any]) -> dict[str, Any]:
+    """The properties that say what props shows; empty if that isn't known."""
+    return _look(props, props.get(WORK_MODE))
+
+
+def complete_properties(
+    properties: dict[str, Any], known: dict[str, Any]
+) -> dict[str, Any]:
+    """A command's properties as a set needs them, given what is known of it.
+
+    switch_led without a look restarts the stock pattern, so a command that
+    switches on and names no look carries the known one.
+
+    A scene has colors of its own, which a scheme does not set, so a scene
+    that replaces a scheme takes that scheme's colors.
+    """
+    if properties.get(SWITCH_LED) is True and WORK_MODE not in properties:
+        return {**look_from_properties(known), **properties}
+    if properties.get(WORK_MODE) == MODE_SCENE and FIXED_SCENE_3 not in properties:
+        if (colors := scene_colors_from_properties(known)) is not None:
+            return {**properties, FIXED_SCENE_3: colors}
+    return properties
+
+
+def looks_after_reboot(props: dict[str, Any]) -> list[dict[str, Any]]:
+    """The looks to send a rebooted set, in order, to show what props shows.
+
+    A rebooted set shows a scene only once it has shown a color or scheme, so
+    a scene follows the one it replaced. Without that, or without its own
+    colors, the set would show nothing, so the scene is left out. So are
+    music modes.
+    """
+    look = look_from_properties(props)
+    if look.get(WORK_MODE) == MODE_COLOUR:
+        return [look]
+    replaced = _look(props, MODE_COLOUR)
+    if replaced and FIXED_SCENE_3 in look:
+        return [replaced, look]
+    return []

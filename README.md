@@ -29,9 +29,11 @@ any login. Use a separate broker for them, bridged to Home Assistant's broker fo
   also add one by its product and device IDs (from the topic).
 - **Light:** on/off, brightness, colour, and effects for the 20 scenes and 8 music modes
   (shown as "Music: …"). Scene names match the BrizLabs app.
-- **Scene** dropdown: the app's 20 animated scenes.
+- **Scene** dropdown: the app's 20 animated scenes. A scene picked while a scheme shows
+  takes that scheme's colors.
 - **Color scheme** dropdown: the app's 26 static multicolour schemes (Control → Schemes),
   named by their colours, e.g. "White/Red".
+- **Color** dropdown: the nine single colors those schemes are built from, by name.
 - **Controls** (configuration entities): Scene speed (0–100), Scene reverse, Music
   sensitivity (0–100), and Off timer (minutes; 0 cancels).
 - **Firmware version** on the device page, from the message a set sends when it boots.
@@ -68,6 +70,11 @@ data:
   set's button or over Bluetooth only shows up after the next report.
 - **Availability:** the lights send no heartbeat or "offline" message, so a set that loses
   power still shows its last state.
+- **Switching on:** a set told to switch on restarts its stock pattern, so turning the
+  light on or changing its brightness sends what it was showing as well.
+- **After a reboot:** a set comes back on its stock pattern. The integration switches it
+  on again with its last color or scheme, or the scene picked from one; anything else it
+  knew reads as unknown.
 
 ## Local broker
 
@@ -99,8 +106,8 @@ still works.
 
 ## Installation
 
-With HACS: add this repository as a custom repository (type Integration), install
-**BrizLabs MQTT**, and restart Home Assistant.
+With the Marketplace (Home Assistant 2026.11 and later) or HACS: add this repository as a
+custom repository (type Integration), install **BrizLabs MQTT**, and restart Home Assistant.
 
 Or copy `custom_components/brizlabs_mqtt` into your Home Assistant
 `config/custom_components/` folder and restart.

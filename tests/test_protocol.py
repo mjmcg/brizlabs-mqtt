@@ -195,6 +195,14 @@ def test_schemes() -> None:
     assert p.SCHEMES["White/Pink"].endswith("0144038603e8")
 
 
+def test_scheme_to_properties() -> None:
+    assert p.scheme_to_properties("White/Red") == {
+        "work_mode": "colour",
+        "paint_colour_data": p.SCHEMES["White/Red"],
+    }
+    assert p.scheme_to_properties("Plaid") is None
+
+
 def test_scheme_from_properties() -> None:
     data = p.SCHEMES["Blue/Green"]
     props = {"work_mode": "colour", "paint_colour_data": data.upper()}
@@ -204,3 +212,118 @@ def test_scheme_from_properties() -> None:
         p.scheme_from_properties({**props, "paint_colour_data": "0001000000"}) is None
     )
     assert p.scheme_from_properties({"work_mode": "colour"}) is None
+
+
+def test_colors() -> None:
+    assert len(p.COLOR_LIST) == 9
+    assert p.color_to_properties("Blue") == {
+        "work_mode": "colour",
+        "colour_data": p.encode_colour(240, 100),
+    }
+    assert p.color_to_properties("Teal") is None
+    for name in p.COLOR_LIST:
+        assert p.color_from_properties(p.color_to_properties(name)) == name
+
+
+def test_color_from_properties() -> None:
+    props = {"work_mode": "colour", "colour_data": "00F003E801F4"}  # dimmed blue
+    assert p.color_from_properties(props) == "Blue"
+    assert p.color_from_properties({**props, "work_mode": "scene"}) is None
+    assert p.color_from_properties({**props, "colour_data": "00c803e803e8"}) is None
+    assert p.color_from_properties({"work_mode": "colour"}) is None
+
+
+BLUE = {"work_mode": "colour", "colour_data": "00f003e803e8"}
+
+
+@pytest.mark.parametrize(
+    ("props", "look"),
+    [
+        (
+            {"switch_led": False, "speed": 80, "bright_value": 40, **BLUE},
+            {**BLUE, "bright_value": 40},
+        ),
+        (
+            {"work_mode": "colour", "paint_colour_data": "0003"},
+            {"work_mode": "colour", "paint_colour_data": "0003"},
+        ),
+        (
+            {
+                "fixed_scene_1": 4,
+                "fixed_scene_3": "ff0000",
+                **BLUE,
+                "work_mode": "scene",
+            },
+            {"work_mode": "scene", "fixed_scene_1": 4, "fixed_scene_3": "ff0000"},
+        ),
+        (
+            {"work_mode": "music", "device_music": 3},
+            {"work_mode": "music", "device_music": 3},
+        ),
+        ({"work_mode": "colour", "bright_value": 40}, {}),
+        ({"work_mode": ["scene"], "fixed_scene_1": 4}, {}),
+        ({"switch_led": True, "bright_value": 40}, {}),
+    ],
+)
+def test_look_from_properties(props: dict, look: dict) -> None:
+    assert p.look_from_properties(props) == look
+
+
+@pytest.mark.parametrize(
+    ("properties", "completed"),
+    [
+        # Switching on without a look carries the known one.
+        ({"switch_led": True}, {"switch_led": True, "bright_value": 40, **BLUE}),
+        (
+            {"switch_led": True, "bright_value": 20},
+            {"switch_led": True, "bright_value": 20, **BLUE},
+        ),
+        # Anything else goes as it is.
+        ({"switch_led": True, "work_mode": "scene", "fixed_scene_1": 4}, None),
+        ({"switch_led": False}, None),
+        ({"speed": 50}, None),
+    ],
+)
+def test_complete_properties(properties: dict, completed: dict | None) -> None:
+    known = {"switch_led": False, "speed": 80, "bright_value": 40, **BLUE}
+    assert p.complete_properties(properties, known) == (completed or properties)
+    assert p.complete_properties(properties, {}) == properties
+
+
+def test_looks_after_reboot() -> None:
+    assert p.looks_after_reboot({"switch_led": True, "speed": 80, **BLUE}) == [BLUE]
+    assert p.looks_after_reboot({"work_mode": "music", "device_music": 3}) == []
+    assert p.looks_after_reboot({}) == []
+
+    # A scene comes after the color or scheme it replaced.
+    scene = {"work_mode": "scene", "fixed_scene_1": 4, "fixed_scene_3": "ff0000"}
+    assert p.looks_after_reboot({**BLUE, **scene}) == [BLUE, scene]
+    # Without that, or without its own colors, it is left out.
+    assert p.looks_after_reboot(scene) == []
+    assert (
+        p.looks_after_reboot({**BLUE, "work_mode": "scene", "fixed_scene_1": 4}) == []
+    )
+
+
+def test_scene_colors_from_properties() -> None:
+    scheme = p.scheme_to_properties("White/Red")
+    assert p.scene_colors_from_properties(scheme) == "ffffff,ff0000"
+    assert p.scene_colors_from_properties({**scheme, "work_mode": "scene"}) is None
+    assert p.scene_colors_from_properties(BLUE) is None
+    for name in p.SCHEME_LIST:
+        colors = p.scene_colors_from_properties(p.scheme_to_properties(name))
+        assert len(colors) <= p.FIXED_SCENE_3_MAX_LEN
+
+
+def test_complete_properties_scene() -> None:
+    """A scene that replaces a scheme takes that scheme's colors."""
+    scene = {"switch_led": True, "work_mode": "scene", "fixed_scene_1": 4}
+    scheme = p.scheme_to_properties("White/Red")
+    assert p.complete_properties(scene, scheme) == {
+        **scene,
+        "fixed_scene_3": "ffffff,ff0000",
+    }
+    # Its own colors, or no scheme to take them from, leave it as it is.
+    own = {**scene, "fixed_scene_3": "00ff00"}
+    assert p.complete_properties(own, scheme) == own
+    assert p.complete_properties(scene, BLUE) == scene

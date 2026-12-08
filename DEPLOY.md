@@ -95,7 +95,8 @@ Pi-hole and most routers can only rewrite for every client. That also works, but
 BrizLabs app on phones will then stop reaching the cloud broker.
 
 Check: the lights use this DNS server (from DHCP). The DNS server's query log shows the
-lights asking for `mqtt.brizlabs.com` after a power cycle.
+lights asking for `mqtt.brizlabs.com` after a power cycle, and answers with the broker's
+IP. If it still answers with the cloud address, clear the DNS server's cache.
 
 ### 5. Limit who can reach the broker
 
@@ -123,8 +124,9 @@ lights.
 
 ### 7. Install the integration
 
-With HACS: add `https://github.com/mjmcg/brizlabs-mqtt` as a custom repository (type
-Integration), install **BrizLabs MQTT**, and restart Home Assistant. Without HACS, copy
+With the Marketplace (Home Assistant 2026.11 and later) or HACS: add
+`https://github.com/mjmcg/brizlabs-mqtt` as a custom repository (type Integration),
+install **BrizLabs MQTT**, and restart Home Assistant. Without either, copy
 `custom_components/brizlabs_mqtt` into `config/custom_components/` and restart.
 
 ### 8. Add the lights
@@ -145,7 +147,7 @@ from the **Scene** dropdown, and a scheme from the **Color scheme** dropdown.
   state after a restart; changes made with the set's button or over Bluetooth show only
   after the light's next report.
 - After the move, the BrizLabs app reaches the lights only over Bluetooth.
-- A scene uses the colours of the last scheme or `set_scene_colors` call. To get a scene
-  in particular colours, pick the scheme first, then the scene.
+- A scene has colours of its own. Picked while a scheme shows, it takes that scheme's;
+  `set_scene_colors` sets any others.
 - To undo everything: remove the DNS rewrite and power-cycle the lights; they go back to
   the BrizLabs cloud.

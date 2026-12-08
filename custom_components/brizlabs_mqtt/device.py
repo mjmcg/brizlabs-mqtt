@@ -9,6 +9,7 @@ from typing import Any
 
 from homeassistant.components import mqtt
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 
 from . import protocol
 
@@ -27,6 +28,9 @@ class BrizLabsDevice:
     set's reports and from commands sent to it. A command that includes
     switch_led is answered with a report of switch_led only; others may get no
     answer, or the wrong switch_led (see SPURIOUS_SWITCH_WINDOW).
+
+    A set reboots onto its stock pattern and says so with an info message,
+    then reports switch_led. That report is when its look is sent again.
     """
 
     def __init__(self, hass: HomeAssistant, product_id: str, device_id: str) -> None:
@@ -38,6 +42,7 @@ class BrizLabsDevice:
         self._listeners: list[Callable[[], None]] = []
         self._unsubscribe: CALLBACK_TYPE | None = None
         self._ignore_switch_until = 0.0
+        self._rebooted = False
 
     @property
     def report_topic(self) -> str:
@@ -91,13 +96,33 @@ class BrizLabsDevice:
             if props:
                 self._apply(props)
                 self._notify()
+            if self._rebooted:
+                self._rebooted = False
+                self.hass.async_create_task(self._async_restore_look())
         elif message.code == protocol.CODE_INFO:
+            self._rebooted = True
             version = message.data.get("version")
             if isinstance(version, str) and version != self.firmware:
                 self.firmware = version
                 self._notify()
         else:
             _LOGGER.debug("Unhandled %s message from %s", message.code, self.device_id)
+
+    async def _async_restore_look(self) -> None:
+        """Switch a rebooted set on again with its look, and forget the rest."""
+        looks = protocol.looks_after_reboot(self.properties)
+        switch_led = self.properties.get(protocol.SWITCH_LED)
+        self.properties = {protocol.SWITCH_LED: switch_led}
+        self._notify()
+        if switch_led is not True:
+            return
+        try:
+            for look in looks:
+                await self.async_send({protocol.SWITCH_LED: True, **look})
+        except HomeAssistantError as err:
+            _LOGGER.warning(
+                "Could not restore %s after a reboot: %s", self.device_id, err
+            )
 
     def _is_spurious_switch_report(self, props: dict[str, Any]) -> bool:
         """A lone switch_led report that contradicts state, just after a command."""
@@ -126,7 +151,11 @@ class BrizLabsDevice:
         self._notify()
 
     async def async_set(self, properties: dict[str, Any]) -> None:
-        """Send a property_set and apply it optimistically."""
+        """Send properties, completed with what the set needs to keep its look."""
+        await self.async_send(protocol.complete_properties(properties, self.properties))
+
+    async def async_send(self, properties: dict[str, Any]) -> None:
+        """Send a property_set as given and apply it optimistically."""
         await mqtt.async_publish(
             self.hass,
             self.issue_topic,

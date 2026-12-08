@@ -48,6 +48,9 @@
       },
       "color_scheme": {
         "name": "Color scheme"
+      },
+      "color": {
+        "name": "Color"
       }
     },
     "switch": {

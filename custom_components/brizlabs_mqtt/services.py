@@ -54,7 +54,7 @@ async def _set_properties(entity: Any, call: ServiceCall) -> None:
     properties: dict[str, Any] = call.data[ATTR_PROPERTIES]
     if not all(isinstance(key, str) for key in properties):
         raise ServiceValidationError("Property names must be strings")
-    await entity.device.async_set(dict(properties))
+    await entity.device.async_send(dict(properties))
 
 
 @callback
